@@ -132,30 +132,31 @@ api:
 （`video-stream.js`）就在裡面，只放一個 `index.html` 會抓不到它。改名成 `wall.html`
 是為了不蓋掉 `www` 裡原本的 `index.html`，這樣 go2rtc 的管理介面還在。
 
-## HTTPS / GitHub Pages 的限制（重要）
+## 從 GitHub Pages 開啟
 
-GitHub Pages 一律是 https，而 go2rtc 預設是 http，所以會踩到兩層限制：
+**可以用，實測畫面會動。** 條件是下面三項同時成立：
 
-**第一層：混合內容。** https 頁面載入 http 資源會被擋，只有本機位址例外。
+1. **開頁面的那台電腦，就是跑 go2rtc 的那台**
+2. 位址填 `http://127.0.0.1:1984`，go2rtc 那邊有設 `origin: "*"`
+3. 用 Chrome 或 Edge，瀏覽器跳出本機網路存取的詢問時按**允許**
 
-**第二層：Local Network Access（Chrome 142 起）。** 從公網來源（github.io）連
-本機或區網位址需要使用者授權，Chrome 會跳權限詢問，按允許。
-`loopback-network`（127.0.0.1）和 `local-network`（10./172.16-31./192.168.）
-是兩個獨立權限；企業環境可用 `LocalNetworkAccessAllowedForUrls` 政策預先放行。
+那個權限詢問來自 Chrome 的 Local Network Access：從公網來源（github.io）連本機
+位址要先經過使用者同意。授權是**按來源記住的**，所以按一次之後，清單、影像、
+WebSocket 全部一起放行，不必每次確認。企業環境可用
+`LocalNetworkAccessAllowedForUrls` 政策預先放行。
 
-這代表 `fetch()` 必須宣告目標位址空間，否則在 DNS 解析前就被擋掉。本頁的
-`discover()` 已經會自動判斷並帶上 `targetAddressSpace`（`loopback` 或 `local`），
-認不出來的主機名稱一律不標——標錯而實際解析到公網位址，瀏覽器會直接 abort。
-
-| go2rtc 位址 | 從 GitHub Pages (https) |
+| go2rtc 位址 | 從 GitHub Pages（https） |
 |---|---|
-| `http://127.0.0.1:1984` | Chrome/Edge 需授權；Safari 不行 |
-| `http://192.168.x.x:1984` | 從別台機器開 → 擋掉 |
-| `https://你的網域:1985` | 可以 |
+| `http://127.0.0.1:1984` | 可以，Chrome/Edge 按允許即可（Safari 未測試） |
+| `http://192.168.x.x:1984` | **不行**，被混合內容政策擋掉 |
+| `https://你的網域:1985` | 可以，但要幫 go2rtc 弄 TLS 憑證 |
 
-**最重要的一點：GitHub Pages 版只有在「開頁面的那台電腦就是跑 go2rtc 的那台」
-時才有意義。** 從別台機器開，`127.0.0.1` 指的是那台自己，而填區網 IP 又會被擋。
-要多台機器看同一個 go2rtc，就得讓 go2rtc 走 HTTPS（`api.tls_listen` + 憑證）。
+區網 IP 不行，是因為 https 頁面載入 http 資源會被混合內容政策封鎖，而規格只把
+`127.0.0.1` 和 `localhost` 視為可信任來源、網開一面。這一層跟 `origin` 怎麼設無關。
+
+**所以從別台機器開 Pages 版沒有意義**：`127.0.0.1` 指的會是那台自己，改填區網 IP
+又被擋。要多台機器看同一個 go2rtc，得讓 go2rtc 自己走 HTTPS（`api.tls_listen`
+加憑證），或者直接下載 `index.html` 在那台本機開。
 
 ## 授權
 
