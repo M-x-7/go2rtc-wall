@@ -1,0 +1,106 @@
+# ===========================================================================
+#  go2rtc 設定範例 —— 複製成 go2rtc.yaml 後填入自己的攝影機
+#
+#      cp go2rtc.example.yaml go2rtc.yaml
+#
+#  go2rtc.yaml 會含帳號密碼，已經寫在 .gitignore 裡，不要推上任何公開倉庫。
+#  這個範例檔不含任何真實位址或密碼，可以安全公開。
+# ===========================================================================
+
+streams:
+  # ---- 基本寫法：串流名稱: RTSP 網址 ----
+  # 名稱可以隨便取，前端的攝影機清單填的就是這個名稱。
+  cam01: rtsp://admin:PASSWORD@192.168.1.11:554/stream1
+  cam02: rtsp://admin:PASSWORD@192.168.1.12:554/stream1
+
+  # ---- 路徑依廠牌而異，不知道的話查型號手冊或用 ONVIF 工具列舉 ----
+  # Hikvision      /Streaming/Channels/101      （主）  /102（子）
+  # Dahua          /cam/realmonitor?channel=1&subtype=0    subtype=1 是子碼流
+  # ONVIF 通用      /onvif1  /profile1  /Streaming/Channels/1
+  # NVR 多路        同一個 IP 不同路徑，例如 /Stream1 /Stream2 /Stream3…
+  cam03: rtsp://admin:PASSWORD@192.168.1.13:554/Streaming/Channels/102
+  cam04: rtsp://admin:PASSWORD@192.168.1.14:554/cam/realmonitor?channel=1&subtype=1
+
+  # ---- 密碼含特殊字元要做 URL 編碼 ----
+  # @ -> %40   : -> %3A   / -> %2F   # -> %23   ? -> %3F   & -> %26
+  cam05: rtsp://admin:p%40ssw0rd@192.168.1.15:554/stream1
+
+  # ---- 常用參數（接在網址後面，用 # 串接，不是 & ）----
+  #   #media=video       只拉視訊。沒有麥克風的攝影機加這個可以少一次協商
+  #   #timeout=15        讀取逾時（秒）。來源悄悄停流時，等這麼久才判定斷線。
+  #                      設 60 太久，畫面會凍住一分鐘；設 15 比較快發現
+  #   #keyframe=resetup  播放器要求關鍵影格（PLI/FIR）時重新建立 session。
+  #                      對不理 RTCP 的攝影機有效，可解決進畫面要等很久
+  #   #transport=udp     改用 UDP 收流。預設是 TCP（比較可靠但延遲稍高）。
+  #                      注意：#input=rtsp/udp 是 ffmpeg 來源的參數，原生
+  #                      RTSP 客戶端不吃，寫了沒有作用
+  #   #backchannel=0     關掉雙向語音（對講）。有些攝影機開著會協商失敗
+  cam06: rtsp://admin:PASSWORD@192.168.1.16:554/stream1#media=video#timeout=15#keyframe=resetup
+
+  # ---- 多來源備援：第一個連不上會自動換下一個 ----
+  # 很適合主碼流 / 子碼流互備，或同一台有兩個 IP 的情況。
+  cam07:
+    - rtsp://admin:PASSWORD@192.168.1.17:554/stream1#media=video#timeout=15
+    - rtsp://admin:PASSWORD@192.168.1.17:554/stream2#media=video#timeout=15
+
+  # ---- 不需要帳密的來源（部分編碼器 / NVR）----
+  cam08: rtsp://192.168.1.18:8554/Stream1#media=video#timeout=15
+
+  # ---- 測試用串流：不接攝影機也能出畫面 ----
+  # go2rtc 自己用 ffmpeg 產生測試圖樣，不碰攝影機也不碰網路，一定會動。
+  # 需要系統裝了 ffmpeg（Windows: winget install Gyan.FFmpeg）。
+  # #video=h264 不能省 —— virtual 產生的是未壓縮影像，不轉碼的話 go2rtc
+  # 送不出去，會報 No codec tag defined for stream 0。
+  # test: ffmpeg:virtual?video&size=640x360#video=h264
+  #
+  # 沒畫面時，用它分辨問題出在哪一段：
+  #   1. 開 http://127.0.0.1:1984 用 go2rtc 內建頁面點 test
+  #        沒畫面 → ffmpeg 沒裝好，或 go2rtc 本身有問題，跟前端無關
+  #   2. 有畫面，再開前端 index.html
+  #        test 有畫面 → go2rtc 到瀏覽器這段正常，
+  #                      攝影機黑掉就是來源的問題（路徑、帳密、網路不通）
+  #        test 沒畫面 → 問題在跨來源，下面的 origin: "*" 沒設
+
+api:
+  listen: ":1984"
+
+  # 前端不是由 go2rtc 自己提供時（本機直接開 index.html、GitHub Pages）
+  # 打開這行放行跨來源請求，才能用原生播放器與自動搜尋串流；
+  # 不開的話會退回 iframe 模式（仍可播放，但較耗資源，串流名稱要手動輸入）。
+  # 注意：origin: "*" 等於允許任何網站對你的
+  # localhost:1984 發請求、列出串流、拉影像。
+  # origin: "*"
+
+  # 要讓別台機器透過 https 連進來，就讓 go2rtc 自己走 TLS。
+  # tls_listen: ":1985"
+  # tls_cert: |
+  #   -----BEGIN CERTIFICATE-----
+  #   ...
+  # tls_key: |
+  #   -----BEGIN PRIVATE KEY-----
+  #   ...
+
+rtsp:
+  listen: ":8554"        # go2rtc 自己對外提供的 RTSP（給 VLC、NVR 之類接）
+
+webrtc:
+  listen: ":8555"        # WebRTC 用的 UDP/TCP 埠
+  # 跨網段或經過 NAT 才需要宣告對外位址
+  # candidates:
+  #   - 203.0.113.10:8555
+
+log:
+  level: info            # trace / debug / info / warn / error
+
+# ===========================================================================
+#  上游頻寬不足時的注意事項
+#
+#  多路共用一條頻寬不足的線路時，症狀是「先連上的那幾路吃掉整條管道，
+#  其餘永遠黑著」，而 go2rtc 介面上每一路都顯示有人在拉取。
+#  這種情況下，有效的做法只有兩個：
+#
+#    1. 全部改指子碼流（640×360 / 720p），不要餵 1080p 主碼流
+#    2. 把前端的「啟動間隔」調大，讓各路排隊連線而不是一起搶
+#
+#  在前端加緩衝沒有用 —— 緩衝在瓶頸的下游，不會變出頻寬。
+# ===========================================================================

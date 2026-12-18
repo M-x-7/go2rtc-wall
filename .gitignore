@@ -1,0 +1,27 @@
+# 【重要】go2rtc.yaml 含攝影機的真實帳號密碼，絕對不能推上公開倉庫。
+# 要公開的是 go2rtc.example.yaml（純範例，無真實位址），不是這個。
+# 推之前一定先跑 `git status` 確認清單。
+go2rtc.yaml
+go2rtc.yaml.*
+go2rtc*.yml
+*.yaml.bak
+!go2rtc.example.yaml
+
+# go2rtc 執行檔與執行期產物（這個倉庫只有前端，不該出現這些）
+*.exe
+
+*.log
+
+# 前端匯出的設定檔：含攝影機名稱，可能也含 rtsp 帳密
+go2rtc-wall-*.json
+
+# go2rtc 的 www（static_dir 用法）不需要上傳
+www/
+
+# 本機備份
+*.bak
+
+# 作業系統雜檔
+Thumbs.db
+desktop.ini
+.DS_Store

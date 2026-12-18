@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>監控牆</title>
+<meta name="description" content="go2rtc 多路監控牆，VMS 風格介面，連線設定存在瀏覽器本機。">
+<style>
+  :root {
+    /* VAST2 風格藍 */
+    --blue:     #1f6fb2;
+    --blue-d:   #16537f;
+    --blue-l:   #2f8fd4;
+    --bg:       #15181c;
+    --bar:      #2e3237;   /* 名稱／時間列：實色深灰 */
+    --panel:    #1f2328;
+    --sunken:   #0d0f12;
+    --line:     #343a42;
+    --line2:    #4d5660;
+    --text:     #e4e9ee;
+    --dim:      #96a0aa;
+    --accent:   #2f8fd4;
+    --on:       #46b96a;
+    --off:      #d9534f;
+
+    --topbar: 24px;
+    --head: 14px;          /* 每格名稱列高度 */
+    --gap: 0px;            /* 畫面之間不留間隔 */
+    --cols: 4;
+    --rows: 4;
+    --fit: contain;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 12.5px/1.45 "Segoe UI", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
+    display: grid;
+    grid-template-rows: var(--topbar) 1fr;
+    grid-template-areas: "topbar" "stage";
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* ================= 共用控制項 ================= */
+  /* 按鈕與下拉：藍底白框 */
+  select, button {
+    background: var(--blue);
+    color: #fff;
+    border: 1px solid #fff;
+    border-radius: 3px;
+    padding: 3px 8px;
+    font: inherit;
+  }
+  button { cursor: pointer; }
+  select:hover, button:hover { background: var(--blue-l); }
+  button:active { background: var(--blue-d); }
+  button.primary { background: var(--blue-l); font-weight: 600; }
+  button.primary:hover { background: #3fa3ea; }
+  select:focus, button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+
+  /* 輸入框保持深色，打字才看得清楚 */
+  input:not([type=checkbox]), textarea {
+    background: #12151a;
+    color: var(--text);
+    border: 1px solid var(--line2);
+    border-radius: 3px;
+    padding: 4px 7px;
+    font: inherit;
+  }
+  input[type=checkbox] {
+    width: 13px; height: 13px; margin: 0; flex: 0 0 auto;
+    accent-color: var(--blue-l);
+  }
+  input:not([type=checkbox]):focus, textarea:focus {
+    outline: none; border-color: var(--blue-l);
+  }
+
+  /* ================= 上方狀態欄（藍） ================= */
+  #topbar {
+    grid-area: topbar;
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 7px;
+    /* 比按鈕深一階，藍底白框的按鈕才浮得出來 */
+    background: linear-gradient(#1b6098, #114772);
+    border-bottom: 1px solid #0b2d47;
+    overflow-x: auto; overflow-y: hidden;
+    white-space: nowrap;
+    font-size: 9px;
+  }
+  /* 自動隱藏：收起來時 topbar 這一列變 0，剩下的空間全部給影像 */
+  body.bar-hidden { --topbar: 0px; }
+  body.bar-hidden #topbar { display: none; }
+  /* 收起後在最上緣留一條 3px 藍邊當提示，游標移到那裡就會叫回來 */
+  #barHint {
+    position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 50;
+    background: linear-gradient(#1b6098, #114772);
+    display: none; cursor: pointer;
+  }
+  body.bar-hidden #barHint { display: block; }
+
+  #topbar .spacer { flex: 1 1 auto; }
+  #topbar button, #topbar select {
+    height: 17px; flex: 0 0 auto;
+    padding: 0 5px; font-size: 9px; line-height: 1;
+    border-radius: 2px;
+  }
+  /* go2rtc 沒回應時直接把「重新連線」染紅，不另外放一塊狀態文字 */
+  #topbar button.bad { background: #c0392b; }
+  #topbar button.bad:hover { background: #d4493a; }
+  .tgroup { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+  .tlabel { color: rgba(255,255,255,.8); font-size: 8.5px; }
+
+  /* ================= 影像區 ================= */
+  #stage {
+    grid-area: stage;
+    background: var(--sunken);
+    min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+  }
+  #banner {
+    flex: 0 0 auto; display: none; gap: 10px; align-items: flex-start;
+    padding: 7px 10px;
+    background: #3a2d14; border-bottom: 1px solid #5c4a21;
+    font-size: 11.5px; line-height: 1.5;
+  }
+  #banner.show { display: flex; }
+  #banner code { background: rgba(0,0,0,.35); padding: 1px 4px; border-radius: 2px; }
+  #banner button { margin-left: auto; flex: 0 0 auto; }
+
+  /* 固定 4×4，不捲動 */
+  #wall {
+    flex: 1 1 auto; min-height: 0; overflow: hidden;
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 1fr);
+    gap: var(--gap); padding: var(--gap);
+  }
+  .tile {
+    position: relative;
+    display: flex; flex-direction: column;
+    background: #0a0c0e;
+    border: 0;
+    overflow: hidden; min-height: 0; min-width: 0;
+  }
+  .tile.sel { box-shadow: inset 0 0 0 2px var(--blue-l); }
+
+  /* 名稱＋本機時間：實色深灰的標題列，不壓在影像上 */
+  .tile .thead {
+    flex: 0 0 var(--head);
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 3px 0 6px;
+    background: var(--bar);
+    border-bottom: 1px solid #16181b;
+    font-size: 7px; color: #fff;
+    pointer-events: none;
+  }
+  /* 「直播」標記：長得像按鈕但沒有功能，純指示。
+     列高只有 14px，邊框會吃掉太多，所以只留純紅底 */
+  .tile .thead .live {
+    flex: 0 0 auto;
+    padding: 0 2px;
+    background: #c62828;
+    border: 0; border-radius: 2px;
+    color: #fff; font-size: 6.5px; font-weight: 600;
+    letter-spacing: 0; line-height: 1.6;
+  }
+  /* 名稱不撐滿，時間緊接在名稱後面；名稱太長時只縮名稱 */
+  .tile .thead .nm {
+    flex: 0 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .tile .thead .tm {
+    flex: 0 0 auto; color: #fff;
+    margin-right: auto;          /* 把放大鈕推到最右邊 */
+    font-variant-numeric: tabular-nums; letter-spacing: 0;
+  }
+  .tile .thead .zoom {
+    pointer-events: auto; flex: 0 0 auto;
+    width: 12px; height: 12px; padding: 0; line-height: 1;
+    font-size: 8px; border-radius: 2px;
+    opacity: 0; transition: opacity .12s;
+  }
+  .tile:hover .thead .zoom { opacity: 1; }
+
+  .tile > video-stream, .tile > iframe {
+    flex: 1 1 auto; min-height: 0;
+    display: block; width: 100%; border: 0; background: #000;
+  }
+  .tile video {
+    width: 100% !important; height: 100% !important;
+    background: #000; object-fit: var(--fit);
+  }
+  /* go2rtc 播放器注入的狀態字，縮小當診斷用 */
+  .tile video-stream .info { padding: 3px 6px; font-size: 10.5px; }
+  .tile video-stream .status { color: #ff9c93; }
+  /* 播放器會在右上角印傳輸方式（RTC / MSE / HLS…），牆上不需要 */
+  .tile video-stream .mode { display: none !important; }
+
+  .tile.waiting::after {
+    content: "佇列中";
+    position: absolute; inset: var(--head) 0 0 0; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+    color: #5d656f; font-size: 11.5px; letter-spacing: .1em;
+  }
+  body.zoomed #wall { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  body.zoomed .tile { display: none; }
+  body.zoomed .tile.active { display: flex; }
+
+  #empty {
+    grid-column: 1 / -1; grid-row: 1 / -1;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px;
+    min-height: 0; overflow: auto; color: var(--dim);
+  }
+  #empty pre {
+    margin: 0; padding: 8px 12px;
+    background: #16191d; border: 1px solid var(--line); border-radius: 3px;
+    font-size: 11px; text-align: left; max-width: 90%; overflow: auto;
+  }
+
+  /* ================= 設定視窗 ================= */
+  dialog {
+    width: min(700px, 95vw);
+    max-height: 88vh;
+    padding: 0;
+    border: 1px solid var(--line2);
+    border-radius: 4px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 16px 48px rgba(0,0,0,.6);
+  }
+  /* 必須掛在 [open]，直接寫 dialog 會蓋掉 UA 的 display:none */
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: rgba(0,0,0,.66); }
+  .dlg-head {
+    flex: 0 0 auto;
+    padding: 9px 14px;
+    background: linear-gradient(var(--blue), var(--blue-d));
+    border-bottom: 1px solid #0d2e49;
+    color: #fff;
+    font-size: 12.5px; font-weight: 600; letter-spacing: .04em;
+  }
+  .dlg-body {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    padding: 14px; display: flex; flex-direction: column; gap: 13px;
+  }
+  .dlg-foot {
+    flex: 0 0 auto;
+    display: flex; gap: 7px; align-items: center; justify-content: flex-end;
+    padding: 9px 14px;
+    background: #1a1e22;
+    border-top: 1px solid var(--line);
+  }
+  .dlg-foot .spacer { flex: 1; }
+
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field > .cap { font-size: 11.5px; color: var(--dim); }
+  .field input:not([type=checkbox]), .field textarea { width: 100%; }
+  .row { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+  #probe { font-size: 11.5px; color: var(--dim); min-height: 1.4em; }
+  #probe.ok { color: var(--on); }
+  #probe.bad { color: var(--off); }
+
+  /* 預覽 + 逐台命名 */
+  #pvWrap {
+    position: sticky; top: -14px; z-index: 5;
+    margin: 0 -14px; padding: 14px 14px 11px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .preview { display: flex; gap: 12px; flex-wrap: wrap; }
+  .pv-box {
+    position: relative;
+    flex: 1 1 250px; min-width: 190px;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    border: 1px solid var(--line); border-radius: 2px;
+    overflow: hidden;
+  }
+  .pv-box > video-stream, .pv-box > iframe {
+    display: block; width: 100%; height: 100%; border: 0;
+  }
+  .pv-box video { width: 100% !important; height: 100% !important; object-fit: contain; background: #000; }
+  .pv-box video-stream .info { padding: 3px 6px; font-size: 10.5px; }
+  .pv-box:empty::after {
+    content: "預覽未載入";
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: #5d656f; font-size: 11.5px;
+  }
+  .pv-side { flex: 1 1 200px; min-width: 175px; display: flex; flex-direction: column; gap: 8px; }
+  .pv-src {
+    font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .pv-lab { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--dim); }
+  .pv-lab input { font-size: 14px; padding: 6px 8px; }
+  .pv-hint { font-size: 11px; color: var(--dim); line-height: 1.6; }
+  .pv-toggle { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; cursor: pointer; }
+
+  /* 攝影機清單 */
+  #rows { display: flex; flex-direction: column; gap: 2px; }
+  #rows:empty::after {
+    content: "還沒有任何串流 —— 按上面的「讀取串流清單」，或在下面手動新增。";
+    color: var(--dim); font-size: 11.5px;
+  }
+  .camrow {
+    display: flex; align-items: center; gap: 6px;
+    padding: 3px 5px; border-radius: 3px;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .camrow:hover { background: #272c33; }
+  .camrow.sel { background: #2a3b4d; border-color: var(--accent); }
+  .camrow .ch { color: var(--dim); font-size: 10.5px; font-variant-numeric: tabular-nums; flex: 0 0 22px; }
+  .camrow .src {
+    flex: 0 1 132px; min-width: 60px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .camrow .nm {
+    flex: 1 1 100px; min-width: 0; padding: 1px 6px; font-size: 12px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .camrow .nm:empty::after { content: "（未命名）"; color: var(--dim); opacity: .55; }
+  .camrow button { flex: 0 0 auto; padding: 1px 7px; font-size: 11.5px; }
+  .camrow .mini { width: 22px; padding: 1px 0; text-align: center; }
+
+  details summary { cursor: pointer; color: var(--dim); font-size: 11.5px; }
+  details .help { margin-top: 8px; font-size: 11.5px; line-height: 1.65; color: var(--dim); }
+  details .help code { background: rgba(127,127,127,.2); padding: 1px 4px; border-radius: 2px; }
+  details .help pre {
+    margin: 6px 0; padding: 8px 10px;
+    background: #16191d; border: 1px solid var(--line); border-radius: 3px;
+    overflow: auto; font-size: 11px;
+  }
+
+  /* 窄螢幕：4×4 在手機上太小，退成 2 欄（列數交給 grid-auto-rows） */
+  @media (max-width: 760px) {
+    :root { --cols: 2; --rows: auto; }
+    #wall { grid-template-rows: none; grid-auto-rows: minmax(120px, 1fr); overflow: auto; }
+  }
+</style>
+</head>
+<body>
+
+<!-- 狀態欄收起後的提示邊（3px） -->
+<div id="barHint"></div>
+
+<!-- ============ 上方狀態欄 ============ -->
+<div id="topbar">
+  <button id="miCfg">連線設定</button>
+  <button id="miReload" title="重新連線">重新連線</button>
+  <button id="miFull">全螢幕</button>
+
+  <div class="tgroup">
+    <span class="tlabel">傳輸</span>
+    <select id="mode" title="WebRTC 最即時但最不耐塞；HLS 分段緩衝、對不穩的來源容忍度最高">
+      <option value="webrtc">WebRTC</option>
+      <option value="webrtc/tcp">WebRTC/TCP</option>
+      <option value="mse">MSE</option>
+      <option value="hls">HLS</option>
+      <option value="mp4">MP4</option>
+      <option value="mjpeg">MJPEG</option>
+    </select>
+  </div>
+  <div class="tgroup">
+    <span class="tlabel">啟動間隔</span>
+    <select id="stagger" title="每格間隔多久才開始連線。上游頻寬吃緊時加大，可避免多路同時搶頻寬">
+      <option value="0">同時</option>
+      <option value="300">300ms</option>
+      <option value="500">500ms</option>
+      <option value="800">800ms</option>
+      <option value="1500">1.5s</option>
+      <option value="3000">3s</option>
+      <option value="5000">5s</option>
+    </select>
+  </div>
+  <div class="tgroup">
+    <span class="tlabel">縮放</span>
+    <select id="fit">
+      <option value="contain">完整</option>
+      <option value="cover">填滿</option>
+    </select>
+  </div>
+
+  <div class="spacer"></div>
+</div>
+
+<!-- ============ 影像區 ============ -->
+<div id="stage">
+  <div id="banner">
+    <div id="bannerText"></div>
+    <button id="bannerClose">關閉</button>
+  </div>
+  <div id="wall"></div>
+</div>
+
+<!-- ============ 設定視窗 ============ -->
+<dialog id="dlg">
+  <div class="dlg-head">連線設定</div>
+  <div class="dlg-body">
+
+    <div class="field">
+      <span class="cap">go2rtc 位址（設定只存在這台瀏覽器的 localStorage，不會送到任何伺服器）</span>
+      <div class="row">
+        <input id="inBase" style="flex:1 1 250px" placeholder="http://127.0.0.1:1984" spellcheck="false">
+        <button id="btnProbe">讀取串流清單</button>
+      </div>
+      <div id="probe"></div>
+    </div>
+
+    <div class="field" id="pvWrap" hidden>
+      <div class="preview">
+        <div class="pv-box" id="pvBox"></div>
+        <div class="pv-side">
+          <div class="pv-src" id="pvSrc"></div>
+          <label class="pv-lab">顯示名稱
+            <input id="pvName" spellcheck="false" placeholder="例如：一樓大門">
+          </label>
+          <div class="row">
+            <button id="pvPrev">← 上一台</button>
+            <button id="pvNext" class="primary">下一台 →</button>
+          </div>
+          <div class="pv-hint">
+            按 <b>Enter</b> 或「下一台」會存起來並跳到下一台。<br>
+            一次只拉一路，不會佔頻寬。
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="cap">攝影機（勾選要顯示的，↑↓ 調整格子順序，按「命名」看畫面並改名稱）
+        <label class="pv-toggle"><input type="checkbox" id="pvOn" checked>命名時載入預覽畫面</label>
+      </span>
+      <div id="rows"></div>
+      <div class="row">
+        <button id="btnAll">全選</button>
+        <button id="btnNone">全不選</button>
+        <span id="count" style="color:var(--dim);font-size:11.5px"></span>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="cap">手動新增（go2rtc 串流名稱，或完整的 rtsp:// 網址）</span>
+      <div class="row">
+        <input id="addSrc" style="flex:1 1 230px" spellcheck="false"
+               placeholder="cam17　或　rtsp://admin:pw@10.0.0.1:554/stream1">
+        <input id="addName" style="flex:0 1 130px" placeholder="顯示名稱（可留空）">
+        <button id="btnAdd">新增</button>
+      </div>
+      <span class="cap">直接填網址時 go2rtc 會即時建立串流，不必先寫進 <code>go2rtc.yaml</code>。
+      但帳號密碼會存進這台瀏覽器的 localStorage。</span>
+    </div>
+
+    <details>
+      <summary>連不上？展開看 go2rtc 那邊要改什麼</summary>
+      <div class="help">
+        <p>這個頁面是從別的網域載入的，所以 go2rtc 必須允許跨來源請求：</p>
+        <pre>api:
+  origin: "*"</pre>
+        <p>若本頁是用 <strong>https</strong> 開啟（例如 GitHub Pages），瀏覽器只對
+        <code>http://127.0.0.1</code> 與 <code>http://localhost</code> 放行，
+        <code>http://192.168.x.x</code> 這類區網位址會被混合內容政策擋掉。
+        要用區網或遠端位址，請讓 go2rtc 自己走 HTTPS（<code>api.tls_listen</code> + 憑證），
+        或下載本檔案在本機開啟。</p>
+      </div>
+    </details>
+
+  </div>
+  <div class="dlg-foot">
+    <button id="btnExport" title="把目前這份清單（含名稱）存成 .json 檔">匯出設定</button>
+    <button id="btnImport" title="讀回 .json 檔，把名稱套回對應的串流">匯入設定</button>
+    <input type="file" id="fileIn" accept="application/json,.json" hidden>
+    <button id="btnClear">清除設定</button>
+    <div class="spacer"></div>
+    <button id="btnCancel">取消</button>
+    <button id="btnSave" class="primary">儲存</button>
+  </div>
+</dialog>
+
+<script type="module">
+const KEY = 'go2rtc-wall:v1';
+
+// 預設就指向本機 go2rtc，而且清單空的時候會自動去問它有哪些串流，
+// 所以什麼都不設定也能直接開起來用。
+const DEF = {
+  base: 'http://127.0.0.1:1984',
+  cams: [],
+  mode: 'webrtc',
+  fit: 'contain',
+  stagger: '800',
+};
+
+const $ = id => document.getElementById(id);
+const wall = $('wall');
+const dlg = $('dlg');
+
+/* ============ 設定讀寫 ============ */
+
+// 舊版存下來的設定若 base 是空字串，不要讓它蓋掉預設位址
+function merge(stored) {
+  const o = { ...(stored || {}) };
+  if (!o.base) delete o.base;
+  if (!Array.isArray(o.cams)) delete o.cams;
+  return { ...DEF, ...o };
+}
+
+function loadCfg() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return merge(JSON.parse(raw));
+  } catch (e) { console.warn('localStorage 不可用', e); }
+  return { ...DEF };
+}
+
+function saveCfg() {
+  try { localStorage.setItem(KEY, JSON.stringify(cfg)); }
+  catch (e) { console.warn('無法寫入 localStorage', e); }
+}
+
+let cfg = loadCfg();
+
+const normBase = s => s ? s.trim().replace(/\/+$/, '') + '/' : '';
+const isUrl = s => s.includes('://');
+
+// 顯示名稱不要洩漏帳號密碼，也不要整條網址糊在畫面上
+function prettyLabel(src) {
+  if (!isUrl(src)) return src;
+  try {
+    const u = new URL(src);
+    const tail = u.pathname.split('/').filter(Boolean).pop();
+    return u.host + (tail ? ' / ' + tail : '');
+  } catch {
+    return src.replace(/\/\/[^@/]*@/, '//');
+  }
+}
+
+/* ============ 播放器：原生優先，被擋就退回 iframe ============ */
+
+let native = null;        // null = 未判定
+let nativeBase = '';
+
+async function ensurePlayer(base) {
+  if (native !== null && nativeBase === base) return native;
+  nativeBase = base;
+  try {
+    await import(new URL('video-stream.js', base).href);
+    native = true;
+  } catch (e) {
+    console.warn('原生播放器載入失敗，改用 iframe 模式：', e);
+    native = false;
+  }
+  return native;
+}
+
+// Chrome 142 起的 Local Network Access：https 頁面要連本機／區網位址時，
+// 必須在 fetch 的選項裡宣告目標位址空間，否則混合內容檢查會在 DNS 解析前就擋下來。
+// 不支援這個選項的瀏覽器會忽略它，所以加上去沒有副作用。
+// 認不出來的主機名稱一律不標 —— 標成 local 但實際解析到公網位址，瀏覽器會直接 abort。
+function addrSpace(url) {
+  if (location.protocol !== 'https:' || url.protocol !== 'http:') return null;
+  const h = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (h === 'localhost' || h === '::1' || /^127\./.test(h)) return 'loopback';
+  if (/^10\./.test(h) || /^192\.168\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /\.local$/.test(h)) return 'local';
+  return null;
+}
+
+async function discover(base) {
+  const url = new URL('api/streams', base);
+  const opt = { cache: 'no-store' };
+  const space = addrSpace(url);
+  if (space) opt.targetAddressSpace = space;
+  const r = await fetch(url, opt);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return await r.json();
+}
+
+/* ============ 環境警示 ============ */
+
+function checkEnv(base) {
+  const b = $('banner'), t = $('bannerText');
+  b.classList.remove('show');
+  if (!base) return;
+  let u; try { u = new URL(base); } catch { return; }
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
+
+  if (location.protocol === 'https:' && u.protocol === 'http:' && !isLocal) {
+    t.innerHTML = '本頁是 <b>https</b>，但 go2rtc 位址是 <code>http://' + u.hostname +
+      '</code>。瀏覽器只對 <code>127.0.0.1</code> 與 <code>localhost</code> 放行，' +
+      '其他位址會被混合內容政策封鎖。請讓 go2rtc 走 HTTPS，或下載本檔案在本機開啟。';
+    b.classList.add('show');
+  } else if (native === false) {
+    t.innerHTML = '目前是 <b>iframe 模式</b>：原生播放器被跨來源政策擋住了，比較耗資源。' +
+      '在 <code>go2rtc.yaml</code> 設 <code>api:</code> → <code>origin: "*"</code> 就會改用原生播放器。';
+    b.classList.add('show');
+  }
+}
+$('bannerClose').addEventListener('click', () => $('banner').classList.remove('show'));
+
+/* ============ 連線狀態 ============ */
+
+let online = {};          // { 串流名稱: true/false } 由輪詢更新
+let selCam = -1;          // 被選取的格子
+let statusMsg = '';       // 目前狀態（不佔版面，掛在「重新連線」的 tooltip 上）
+
+// 上方那排只留按鈕，所以狀態一律收進 tooltip，連線失敗才用顏色表示
+function setMsg(s) {
+  statusMsg = s || '';
+  $('miReload').title = statusMsg ? '重新連線　|　' + statusMsg : '重新連線';
+}
+
+// 點格子 → 高亮（雙擊 → 開設定並跳到那一台的命名）
+function focusCam(i) {
+  selCam = i;
+  const tiles = wall.querySelectorAll('.tile');
+  tiles.forEach((t, k) => t.classList.toggle('sel', k === i));
+}
+
+// 輪詢連線狀態：producers 裡有 remote_addr 才算真的連上
+async function pollOnline() {
+  const base = normBase(cfg.base);
+  if (!base || !cfg.cams.length) return;
+  try {
+    const data = await discover(base);
+    const next = {};
+    for (const cam of cfg.cams) {
+      const s = data[cam.src];
+      if (!s) { next[cam.src] = false; continue; }
+      next[cam.src] = (s.producers || []).some(p => p && (p.remote_addr || p.format_name));
+    }
+    online = next;
+    const up = Object.values(online).filter(Boolean).length;
+    $('miReload').classList.remove('bad');
+    setMsg(`${cfg.cams.length} 路・連線中 ${up}`);
+  } catch (e) {
+    $('miReload').classList.add('bad');
+    setMsg('go2rtc 無回應：' + e.message);
+  }
+}
+
+/* ============ 畫牆 ============ */
+
+function applyVars() {
+  document.documentElement.style.setProperty('--fit', cfg.fit);
+  $('mode').value = cfg.mode;
+  $('fit').value = cfg.fit;
+  $('stagger').value = cfg.stagger;
+}
+
+let lastError = '';
+let startTimers = [];
+
+function showEmpty() {
+  const box = document.createElement('div');
+  box.id = 'empty';
+
+  const p = document.createElement('p');
+  p.style.margin = '0';
+  p.textContent = lastError || '還沒設定 go2rtc 位址與攝影機清單。';
+
+  const diag = document.createElement('pre');
+  diag.textContent = [
+    '位址      ' + (cfg.base || '(未設定)'),
+    '攝影機    ' + cfg.cams.length + ' 台',
+    '頁面來源  ' + location.protocol,
+    '播放器    ' + (native === null ? '(尚未載入)' : native ? '原生' : 'iframe'),
+  ].join('\n');
+
+  const btn = document.createElement('button');
+  btn.className = 'primary';
+  btn.textContent = '開啟連線設定';
+  btn.addEventListener('click', openCfg);
+
+  const retry = document.createElement('button');
+  retry.textContent = '重試';
+  retry.addEventListener('click', build);
+
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.append(btn, retry);
+
+  box.append(p, diag, row);
+  wall.appendChild(box);
+}
+
+async function build() {
+  applyVars();
+  startTimers.forEach(clearTimeout);
+  startTimers = [];
+  wall.replaceChildren();
+  document.body.classList.remove('zoomed');
+  lastError = '';
+  selCam = -1;
+
+  const base = normBase(cfg.base);
+
+  // 清單是空的就自動抓一次，不要讓頁面停在空白畫面
+  if (base && cfg.cams.length === 0) {
+    setMsg('自動搜尋串流…');
+    try {
+      const names = Object.keys(await discover(base));
+      if (names.length) {
+        cfg.cams = names.map(n => ({ src: n, name: n }));
+        saveCfg();
+      } else {
+        lastError = 'go2rtc 連得上，但它身上沒有任何串流。';
+      }
+    } catch (e) {
+      lastError = '連不上 ' + cfg.base + '（' + e.message + '）。'
+        + 'go2rtc 沒啟動，或位址不對，或沒設 api.origin: "*"。';
+    }
+  }
+
+  if (!base || cfg.cams.length === 0) {
+    setMsg('尚未設定');
+    checkEnv('');
+    showEmpty();
+    return;
+  }
+
+  const useNative = await ensurePlayer(base);
+  checkEnv(base);
+  setMsg(useNative ? '原生播放器' : 'iframe 模式');
+
+  // 每格的「開始連線」動作，稍後依設定的間隔逐一觸發。
+  // 播放器在 wsURL 還沒設定前不會連線，所以可以先把版面排好再逐一放行。
+  const starts = [];
+
+  cfg.cams.forEach((cam, i) => {
+    const tile = document.createElement('div');
+    tile.className = 'tile waiting';
+    tile.addEventListener('click', () => focusCam(i));
+    tile.addEventListener('dblclick', () => { openCfg(); selectRow(i); });
+
+    // 名稱列：直播標記 ─ 名稱 ─ 本機時間 ─ 放大鈕（實色深灰，不壓影像）
+    const thead = document.createElement('div');
+    thead.className = 'thead';
+
+    const live = document.createElement('span');
+    live.className = 'live';
+    live.textContent = '直播';
+
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = cam.name || prettyLabel(cam.src);
+    nm.title = isUrl(cam.src) ? prettyLabel(cam.src) : cam.src;
+
+    const tm = document.createElement('span');
+    tm.className = 'tm';
+
+    const zoom = document.createElement('button');
+    zoom.className = 'zoom';
+    zoom.type = 'button';
+    zoom.title = '放大 / 還原';
+    zoom.textContent = '⛶';
+    zoom.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const on = !tile.classList.contains('active');
+      wall.querySelectorAll('.tile.active').forEach(t => t.classList.remove('active'));
+      tile.classList.toggle('active', on);
+      document.body.classList.toggle('zoomed', on);
+    });
+
+    thead.append(live, nm, tm, zoom);
+    tile.appendChild(thead);
+
+    if (useNative) {
+      const v = document.createElement('video-stream');
+      v.background = false;     // 分頁隱藏／捲出畫面時自動斷線省資源
+      v.mode = cfg.mode;
+      tile.appendChild(v);
+      requestAnimationFrame(() => { if (v.video) v.video.controls = false; });
+
+      const url = new URL('api/ws?src=' + encodeURIComponent(cam.src), base);
+      starts.push(() => { tile.classList.remove('waiting'); v.src = url; });
+    } else {
+      const f = document.createElement('iframe');
+      f.allow = 'autoplay; fullscreen';
+      const href = new URL('stream.html?src=' + encodeURIComponent(cam.src) +
+        '&mode=' + encodeURIComponent(cfg.mode) + '&width=100%', base).href;
+      tile.appendChild(f);
+      starts.push(() => { tile.classList.remove('waiting'); f.src = href; });
+    }
+
+    wall.appendChild(tile);
+  });
+
+  tick();   // 讓新畫出來的格子立刻有時間，不用等下一秒
+
+  // 逐一放行，避免多路同時發連線去搶上游頻寬
+  const gap = Number(cfg.stagger) || 0;
+  if (gap === 0) {
+    starts.forEach(fn => fn());
+  } else {
+    let done = 0;
+    const baseMsg = statusMsg;
+    starts.forEach((fn, i) => {
+      startTimers.push(setTimeout(() => {
+        fn();
+        done++;
+        setMsg(done < starts.length
+          ? `啟動中 ${done}/${starts.length}…` : baseMsg);
+      }, i * gap));
+    });
+  }
+
+  pollOnline();
+}
+
+/* ============ 設定視窗 ============ */
+
+// 視窗裡的唯一狀態來源
+let draft = [];        // [{ src, name, on }]
+
+function updateCount() {
+  const on = draft.filter(d => d.on).length;
+  $('count').textContent = on
+    ? `會顯示 ${on} 台（共 ${draft.length} 台）`
+    : '一台都沒勾，儲存後畫面會是空的';
+}
+
+function renderRows() {
+  const box = $('rows');
+  box.replaceChildren();
+
+  draft.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.className = 'camrow' + (idx === sel ? ' sel' : '');
+    row.addEventListener('click', () => selectRow(idx));
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = item.on;
+    cb.title = '是否顯示';
+    cb.addEventListener('click', ev => ev.stopPropagation());
+    cb.addEventListener('change', () => { item.on = cb.checked; updateCount(); renderRows(); });
+
+    const ch = document.createElement('span');
+    ch.className = 'ch';
+    ch.textContent = String(idx + 1).padStart(2, '0');
+
+    const src = document.createElement('span');
+    src.className = 'src';
+    src.textContent = isUrl(item.src) ? prettyLabel(item.src) : item.src;
+    src.title = isUrl(item.src) ? '網址來源（標籤已隱藏帳密）' : item.src;
+
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = item.name || '';
+
+    const mk = (txt, title, fn, cls) => {
+      const b = document.createElement('button');
+      b.className = cls === undefined ? 'mini' : cls;   // '' 代表不要 mini 的固定窄寬
+      b.type = 'button';
+      b.textContent = txt;
+      b.title = title;
+      b.addEventListener('click', ev => { ev.stopPropagation(); fn(); });
+      return b;
+    };
+
+    row.append(
+      cb, ch, src, nm,
+      mk('命名', '看這一台的畫面並改名稱', () => selectRow(idx), ''),
+      mk('↑', '往前移一格', () => move(idx, -1)),
+      mk('↓', '往後移一格', () => move(idx, 1)),
+      mk('✕', '從清單移除', () => {
+        draft.splice(idx, 1);
+        if (sel === idx) stopPreview();
+        else if (sel > idx) sel--;
+        renderRows();
+      }),
+    );
+    box.appendChild(row);
+  });
+
+  updateCount();
+}
+
+function move(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= draft.length) return;
+  [draft[i], draft[j]] = [draft[j], draft[i]];
+  if (sel === i) sel = j; else if (sel === j) sel = i;
+  renderRows();
+}
+
+function mergeDiscovered(names) {
+  const have = new Set(draft.map(d => d.src));
+  let added = 0;
+  for (const n of names) if (!have.has(n)) { draft.push({ src: n, name: '', on: true }); added++; }
+  renderRows();
+  return added;
+}
+
+/* ---- 預覽與逐台命名 ---- */
+
+let sel = -1;
+let pvPlayer = null;
+
+function stopPreview() {
+  if (pvPlayer) { pvPlayer.remove(); pvPlayer = null; }   // 移出 DOM 即斷線
+  $('pvBox').replaceChildren();
+  $('pvWrap').hidden = true;
+  sel = -1;
+}
+
+function commitName() {
+  if (sel < 0 || !draft[sel]) return;
+  draft[sel].name = $('pvName').value.trim();
+}
+
+async function selectRow(i) {
+  if (i < 0 || i >= draft.length) return;
+  commitName();
+
+  const base0 = normBase($('inBase').value);
+  if (native === null && base0) await ensurePlayer(base0);
+
+  sel = i;
+  const item = draft[i];
+
+  $('pvWrap').hidden = false;
+  $('pvSrc').textContent = isUrl(item.src) ? prettyLabel(item.src) : item.src;
+  $('pvSrc').title = isUrl(item.src) ? '網址來源（已隱藏帳密）' : item.src;
+  $('pvName').value = item.name || '';
+  $('pvName').placeholder = prettyLabel(item.src);
+
+  if (pvPlayer) { pvPlayer.remove(); pvPlayer = null; }
+  $('pvBox').replaceChildren();
+
+  if ($('pvOn').checked && base0) {
+    if (native) {
+      const v = document.createElement('video-stream');
+      v.background = false;
+      v.mode = cfg.mode;
+      $('pvBox').appendChild(v);
+      v.src = new URL('api/ws?src=' + encodeURIComponent(item.src), base0);
+      requestAnimationFrame(() => { if (v.video) v.video.controls = false; });
+      pvPlayer = v;
+    } else {
+      const f = document.createElement('iframe');
+      f.allow = 'autoplay';
+      f.src = new URL('stream.html?src=' + encodeURIComponent(item.src) +
+        '&mode=' + encodeURIComponent(cfg.mode) + '&width=100%', base0).href;
+      $('pvBox').appendChild(f);
+      pvPlayer = f;
+    }
+  }
+
+  renderRows();
+  $('pvName').focus();
+  $('pvName').select();
+  document.querySelector('.camrow.sel')?.scrollIntoView({ block: 'nearest' });
+}
+
+$('pvName').addEventListener('input', () => {
+  if (sel >= 0 && draft[sel]) { draft[sel].name = $('pvName').value; renderRows(); }
+});
+$('pvName').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); selectRow(sel + 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); stopPreview(); renderRows(); }
+});
+$('pvPrev').addEventListener('click', () => selectRow(sel - 1));
+$('pvNext').addEventListener('click', () => selectRow(sel + 1));
+$('pvOn').addEventListener('change', () => { if (sel >= 0) selectRow(sel); });
+
+// 關掉視窗一定要斷掉預覽連線，否則會一直佔著上游頻寬
+dlg.addEventListener('close', () => { stopPreview(); renderRows(); });
+
+function openCfg() {
+  stopPreview();
+  $('inBase').value = cfg.base || DEF.base;
+  draft = cfg.cams.map(c => ({
+    src: c.src,
+    name: (c.name && c.name !== prettyLabel(c.src)) ? c.name : '',
+    on: true,
+  }));
+  renderRows();
+  $('probe').textContent = '';
+  $('probe').className = '';
+  if (!dlg.open) dlg.showModal();
+}
+
+$('btnProbe').addEventListener('click', async () => {
+  const base = normBase($('inBase').value);
+  const p = $('probe');
+  if (!base) { p.className = 'bad'; p.textContent = '請先填位址'; return; }
+  p.className = ''; p.textContent = '連線中…';
+  try {
+    const names = Object.keys(await discover(base));
+    const added = mergeDiscovered(names);
+    p.className = 'ok';
+    p.textContent = `連線成功，go2rtc 上有 ${names.length} 路串流`
+      + (added ? `，新增了 ${added} 路` : '，清單裡都已經有了');
+  } catch (e) {
+    p.className = 'bad';
+    p.textContent = '連不上：' + e.message +
+      '（多半是沒設 api.origin: "*"，或位址／通訊埠不對，或被 https 混合內容擋住）';
+  }
+});
+
+$('btnAll').addEventListener('click', () => { draft.forEach(d => { d.on = true; }); renderRows(); });
+$('btnNone').addEventListener('click', () => { draft.forEach(d => { d.on = false; }); renderRows(); });
+
+$('btnAdd').addEventListener('click', () => {
+  const src = $('addSrc').value.trim();
+  if (!src) return;
+  const p = $('probe');
+  if (draft.some(d => d.src === src)) {
+    p.className = 'bad'; p.textContent = '清單裡已經有這一路了'; return;
+  }
+  draft.push({ src, name: $('addName').value.trim(), on: true });
+  $('addSrc').value = ''; $('addName').value = '';
+  p.className = ''; p.textContent = '';
+  renderRows();
+});
+$('addSrc').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnAdd').click(); });
+$('addName').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnAdd').click(); });
+
+$('btnCancel').addEventListener('click', () => dlg.close());
+
+$('btnSave').addEventListener('click', () => {
+  commitName();
+  cfg.base = normBase($('inBase').value).replace(/\/$/, '');
+  cfg.cams = draft
+    .filter(d => d.on)
+    .map(d => ({ src: d.src, name: (d.name || '').trim() || prettyLabel(d.src) }));
+  native = null;
+  saveCfg();
+  dlg.close();
+  build();
+});
+
+/* ============ 匯出 / 匯入設定 ============ */
+
+// 匯出的是「視窗裡現在這份」，所以剛打完還沒儲存的名稱也會一起出去
+function draftSnapshot() {
+  commitName();
+  return {
+    app: 'go2rtc-wall',
+    version: 1,
+    exported: new Date().toISOString(),
+    base: normBase($('inBase').value).replace(/\/$/, '') || cfg.base,
+    mode: cfg.mode,
+    fit: cfg.fit,
+    stagger: cfg.stagger,
+    cams: draft.map(d => ({ src: d.src, name: (d.name || '').trim(), on: !!d.on })),
+  };
+}
+
+const hasCred = list => list.some(c => /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(c.src || ''));
+
+$('btnExport').addEventListener('click', () => {
+  const snap = draftSnapshot();
+  const p = $('probe');
+  if (!snap.cams.length) { p.className = 'bad'; p.textContent = '清單是空的，沒東西可以匯出'; return; }
+  if (hasCred(snap.cams) &&
+      !confirm('清單裡有含帳號密碼的 rtsp:// 網址，匯出的 .json 會包含這些密碼。\n確定要匯出？')) return;
+
+  const d = new Date(), n = x => String(x).padStart(2, '0');
+  const stamp = `${d.getFullYear()}${n(d.getMonth() + 1)}${n(d.getDate())}-${n(d.getHours())}${n(d.getMinutes())}`;
+  const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `go2rtc-wall-${stamp}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  p.className = 'ok';
+  p.textContent = `已匯出 ${snap.cams.length} 路（${a.download}）`;
+});
+
+$('btnImport').addEventListener('click', () => { $('fileIn').value = ''; $('fileIn').click(); });
+
+$('fileIn').addEventListener('change', async ev => {
+  const file = ev.target.files && ev.target.files[0];
+  const p = $('probe');
+  if (!file) return;
+  try {
+    const obj = JSON.parse(await file.text());
+
+    // 接受完整設定物件，也接受只有攝影機的陣列
+    const list = Array.isArray(obj) ? obj : obj.cams;
+    if (!Array.isArray(list)) throw new Error('找不到 cams 清單');
+
+    const items = list.map(x => (typeof x === 'string' ? { src: x } : x))
+                      .filter(x => x && typeof x.src === 'string' && x.src.trim())
+                      .map(x => ({
+                        src: x.src.trim(),
+                        name: typeof x.name === 'string' ? x.name.trim() : '',
+                        on: x.on === undefined ? true : !!x.on,
+                      }));
+    if (!items.length) throw new Error('清單裡沒有有效的串流');
+
+    // 同一個 src 就套名稱，沒有的就新增 —— 清單被清掉後可以用這招把名稱救回來
+    let renamed = 0, added = 0;
+    for (const it of items) {
+      const hit = draft.find(d => d.src === it.src);
+      if (hit) { if (it.name) { hit.name = it.name; renamed++; } hit.on = it.on; }
+      else { draft.push(it); added++; }
+    }
+
+    if (!Array.isArray(obj)) {
+      // 本頁會從 go2rtc 位址載入並執行 video-stream.js，位址被換掉等於換掉要跑的程式碼
+      const nb = typeof obj.base === 'string' ? obj.base.trim() : '';
+      if (nb && normBase(nb) !== normBase($('inBase').value) &&
+          confirm('這份設定要把 go2rtc 位址改成：\n\n' + nb +
+                  '\n\n本頁會從該位址載入並執行程式碼。只有你認得這個位址時才按「確定」；' +
+                  '按「取消」會保留目前的位址，其餘設定照常匯入。')) {
+        $('inBase').value = nb;
+      }
+      if (typeof obj.mode === 'string') cfg.mode = obj.mode;
+      if (typeof obj.fit === 'string') cfg.fit = obj.fit;
+      if (obj.stagger !== undefined) cfg.stagger = String(obj.stagger);
+      applyVars();
+    }
+
+    stopPreview();
+    renderRows();
+    p.className = 'ok';
+    p.textContent = `讀入 ${items.length} 路：套用名稱 ${renamed}、新增 ${added}。` +
+      '確認沒問題後按「儲存」才會生效。';
+  } catch (e) {
+    p.className = 'bad';
+    p.textContent = '匯入失敗：' + e.message + '（檔案必須是本頁匯出的 .json）';
+  }
+});
+
+$('btnClear').addEventListener('click', () => {
+  if (!confirm('清除這台瀏覽器儲存的位址與攝影機清單？')) return;
+  try { localStorage.removeItem(KEY); } catch (e) { /* 私密視窗等情況 */ }
+  cfg = { ...DEF };
+  online = {};
+  dlg.close();
+  build();
+});
+
+/* ============ 選單列與工具列 ============ */
+
+/* ============ 上方狀態欄自動隱藏 ============ */
+
+const HIDE_DELAY = 2000;      // 游標離開超過這麼久就收起來
+let hideTimer = null;
+const topbar = $('topbar');
+
+function armHide() {
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    // 設定視窗開著、焦點還在上面（例如下拉選單展開中）、或游標又回來了，就不要收
+    if (dlg.open || topbar.contains(document.activeElement) || topbar.matches(':hover')) {
+      armHide();
+      return;
+    }
+    document.body.classList.add('bar-hidden');
+  }, HIDE_DELAY);
+}
+
+function barShow() {
+  document.body.classList.remove('bar-hidden');
+  armHide();
+}
+
+topbar.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+topbar.addEventListener('mouseleave', armHide);
+// 游標移到視窗最上緣就把它叫回來；觸控螢幕沒有 mousemove，所以那條藍邊也可以點
+document.addEventListener('mousemove', e => { if (e.clientY <= 4) barShow(); });
+$('barHint').addEventListener('click', barShow);
+// 進設定視窗再出來，重新開始計時
+dlg.addEventListener('close', armHide);
+armHide();   // 開頁後 2 秒沒碰就自己收起來
+
+$('miCfg').addEventListener('click', openCfg);
+$('miReload').addEventListener('click', () => { native = null; build(); });
+$('miFull').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.();
+});
+
+$('mode').addEventListener('change', e => { cfg.mode = e.target.value; saveCfg(); build(); });
+$('stagger').addEventListener('change', e => { cfg.stagger = e.target.value; saveCfg(); build(); });
+$('fit').addEventListener('change', e => {
+  cfg.fit = e.target.value; saveCfg();
+  document.documentElement.style.setProperty('--fit', cfg.fit);
+  applyVars();
+});
+
+/* ============ 時鐘與狀態輪詢 ============ */
+
+// 每格名稱列裡的時間，就是這台電腦的本機時間
+function tick() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  const date = `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`;
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  const long = wall.clientWidth / Math.max(1, Number(getComputedStyle(
+    document.documentElement).getPropertyValue('--cols')) || 4) > 300;
+  const txt = long ? date + ' ' + time : time;
+  for (const el of wall.querySelectorAll('.tile .tm')) el.textContent = txt;
+}
+tick();
+setInterval(tick, 1000);
+setInterval(pollOnline, 15000);
+
+build();
+</script>
+</body>
+</html>
