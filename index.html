@@ -598,8 +598,10 @@ function checkEnv(base) {
       '其他位址會被混合內容政策封鎖。請讓 go2rtc 走 HTTPS，或下載本檔案在本機開啟。';
     b.classList.add('show');
   } else if (native === false) {
-    t.innerHTML = '目前是 <b>iframe 模式</b>：原生播放器被跨來源政策擋住了，比較耗資源。' +
-      '在 <code>go2rtc.yaml</code> 設 <code>api:</code> → <code>origin: "*"</code> 就會改用原生播放器。';
+    t.innerHTML = '目前是 <b>iframe 模式</b>：原生播放器載入失敗，比較耗資源。' +
+      'go2rtc 沒啟動、位址不對，或 <code>go2rtc.yaml</code> 沒設 ' +
+      '<code>api:</code> → <code>origin: "*"</code> 都會這樣——瀏覽器基於安全理由，' +
+      '不會告訴頁面是哪一種。先確認 go2rtc 開著、位址打得對，再檢查 origin。';
     b.classList.add('show');
   }
 }
@@ -628,6 +630,15 @@ function focusCam(i) {
 async function pollOnline() {
   const base = normBase(cfg.base);
   if (!base || !cfg.cams.length) return;
+
+  // iframe 模式代表 fetch 過不去（CORS 或連不上），輪詢只會一路報離線，
+  // 但畫面其實可能好好地在播。與其說謊，不如說自己看不到。
+  if (native === false) {
+    $('miReload').classList.remove('bad');
+    setMsg('iframe 模式，讀不到連線狀態');
+    return;
+  }
+
   try {
     const data = await discover(base);
     const next = {};
